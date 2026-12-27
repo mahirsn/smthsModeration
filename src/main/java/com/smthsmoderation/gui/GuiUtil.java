@@ -10,16 +10,16 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 public final class GuiUtil {
 
     /** Neutral chrome palette (panels, secondary buttons) — not the user-configurable action colors. */
-    public static final int PANEL_BG = 0xE6181818;
+    public static final int PANEL_BG = 0xFC18191E;
     public static final int PANEL_BORDER = 0x26FFFFFF;
-    public static final int SURFACE = 0xFF242424;
-    public static final int SURFACE_HOVER = 0xFF2E2E2E;
+    public static final int SURFACE = 0xFF22242A;
+    public static final int SURFACE_HOVER = 0xFF30333D;
     public static final int ACCENT = 0xFF5B8DEF;
     public static final int TEXT_PRIMARY = 0xFFEDEDED;
     public static final int TEXT_MUTED = 0xFF9A9A9A;
     public static final int DISABLED = 0xFF303030;
 
-    private static final int BORDER = 0x40000000;
+    private static final int BORDER = 0xFF353741;
 
     private GuiUtil() {
     }
@@ -33,12 +33,9 @@ public final class GuiUtil {
     /** Flat button/row: solid fill, thin border, optional accent ring when selected. */
     public static void drawButton(GuiGraphicsExtractor graphics, int x, int y, int w, int h,
                                    int baseColor, boolean hovered, boolean active, boolean selected) {
-        int fill = !active ? DISABLED : (hovered ? lighten(baseColor, 0.18) : baseColor);
+        int fill = !active ? DISABLED : selected ? (hovered ? 0xFF334F73 : 0xFF273E5B) : (hovered ? lighten(baseColor, 0.10) : baseColor);
         graphics.fill(x, y, x + w, y + h, fill);
-        drawBorder(graphics, x, y, w, h, selected ? ACCENT : BORDER);
-        if (selected) {
-            drawBorder(graphics, x - 1, y - 1, w + 2, h + 2, ACCENT);
-        }
+        drawBorder(graphics, x, y, w, h, selected ? 0xFF557CA5 : BORDER);
     }
 
     private static void drawBorder(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int color) {

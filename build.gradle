@@ -11,11 +11,12 @@ base {
 }
 
 repositories {
-    maven { url = 'https://maven.shedaniel.me/' }
+    maven { url = 'https://maven.maxhenkel.de/repository/public' }
     maven { url = 'https://maven.terraformersmc.com/releases' }
 }
 
 dependencies {
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.0'
     // No `mappings` entry: 26.2 ships unobfuscated with official Mojang
     // names, and Loom uses them directly now that Yarn/Intermediary are gone.
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -24,7 +25,6 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    implementation "me.shedaniel.cloth:cloth-config-fabric:${project.cloth_version}"
 
     implementation "com.terraformersmc:modmenu:${project.modmenu_version}"
 

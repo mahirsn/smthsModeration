@@ -3,6 +3,7 @@
     "package": "com.smthsmoderation.mixin",
     "compatibilityLevel": "JAVA_25",
     "client": [
+        "EntityRendererMixin",
         "ChatScreenMixin"
     ]
 }

@@ -26,304 +26,224 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import com.smthsmoderation.util.PlayerLookup;
 
-/** Main working screen: pick an action, fill its variables, execute, review history. */
 public class ModerationScreen extends Screen {
-
     private static ModerationScreen instance;
-
-    private static final int COLUMN_WIDTH = 230;
-    private static final int COLUMN_GAP = 16;
-    private static final int PANEL_HEIGHT = 340;
-    private static final int PADDING = 14;
-    private static final int HISTORY_LOG_HEIGHT = 176;
-
     private final String playerName;
-    private final UUID playerUuid;
     private final List<ModerationAction> configActions = new ArrayList<>();
-    private int selectedIndex = -1;
-    private ModerationAction currentAction;
-
     private final Map<String, EditBox> varFields = new HashMap<>();
-    private final List<AbstractWidget> leftDynamicWidgets = new ArrayList<>();
-    private record TextLine(String text, int x, int y, int color) {
-    }
-    private final List<TextLine> leftLabels = new ArrayList<>();
-    private final List<int[]> leftSeparators = new ArrayList<>();
-    private int previewY;
-    private ActionButton executeButton;
-    private ActionButton confirmYes;
-    private ActionButton confirmNo;
-    private boolean showingConfirmation = false;
-
-    private boolean awaitingHistory = false;
-    private final List<String> historyLines = new ArrayList<>();
+    private final Map<String, String> values = new HashMap<>();
     private final Map<String, Integer> infractionCounts = new HashMap<>();
-    private int historyScrollOffset = 0;
+    private final List<String> historyLines = new ArrayList<>();
+    private final List<AbstractWidget> rows = new ArrayList<>();
+    private ModerationAction currentAction;
+    private boolean showingConfirmation, awaitingHistory, history;
+    private int x,y,w,h,split,offset,scroll,contentHeight;
+    private EditBox search;
+    private ActionButton executeButton;
+    private String query = "";
 
-    private int leftX;
-    private int rightX;
-    private int topY;
-    // Grows past PANEL_HEIGHT when the left column needs it: more actions wrap
-    // onto more rows, and the panels have to reach the last one.
-    private int panelHeight = PANEL_HEIGHT;
-    private int historyLogTop;
-
-    public ModerationScreen(String playerName, UUID playerUuid) {
-        super(Component.literal("Moderate " + playerName));
-        this.playerName = playerName;
-        this.playerUuid = playerUuid;
-        instance = this;
+    public ModerationScreen(String name, UUID uuid) {
+        super(Component.translatable("smthsmoderation.moderate.title",name));
+        playerName = name;
         configActions.addAll(ActionsManager.actions.stream().filter(a -> a.isVisible).toList());
-        if (!configActions.isEmpty()) {
-            selectedIndex = 0;
-            currentAction = configActions.get(0);
-        }
+        if (!configActions.isEmpty()) currentAction = configActions.getFirst();
     }
 
-    @Override
-    protected void init() {
-        leftX = (this.width - (COLUMN_WIDTH * 2 + COLUMN_GAP)) / 2;
-        rightX = leftX + COLUMN_WIDTH + COLUMN_GAP;
-
-        rebuildLeftColumn();
+    private Component label(String key,Object... args) {
+        return Component.translatable("smthsmoderation.moderate."+key,args);
     }
 
-    @Override
-    public void onClose() {
-        awaitingHistory = false;
-        infractionCounts.clear();
-        instance = null;
-        super.onClose();
+    private ActionButton button(int bx,int by,int width,int height,Component title,int color,Runnable run) {
+        return addRenderableWidget(new ActionButton(font,bx,by,width,height,title,color,run));
     }
 
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.fill(0, 0, this.width, this.height, 0x80000000);
-        GuiUtil.drawPanel(graphics, leftX, topY, COLUMN_WIDTH, panelHeight);
-        GuiUtil.drawPanel(graphics, rightX, topY, COLUMN_WIDTH, panelHeight);
-
-        graphics.blit(RenderPipelines.GUI_TEXTURED, PlayerSkins.resolve(playerUuid), leftX + PADDING, topY + PADDING, 8, 8, 20, 20, 8, 8, 64, 64);
-        graphics.text(this.font, playerName, leftX + PADDING + 28, topY + PADDING + 5, GuiUtil.TEXT_PRIMARY, false);
-
-        for (int[] sep : leftSeparators) {
-            graphics.fill(sep[0], sep[1], sep[0] + sep[2], sep[1] + 1, GuiUtil.PANEL_BORDER);
+    @Override protected void init() {
+        instance = this;
+        configActions.clear();
+        configActions.addAll(ActionsManager.actions.stream().filter(a -> a.isVisible).toList());
+        if(!configActions.contains(currentAction)){
+            currentAction=configActions.isEmpty()?null:configActions.getFirst();
+            values.clear();
+            showingConfirmation=history=false;
+            scroll=0;
         }
-        for (TextLine label : leftLabels) {
-            graphics.text(this.font, label.text(), label.x(), label.y(), label.color(), false);
-        }
-        if (currentAction != null) {
-            String preview = CommandTemplate.preview(currentAction.commandTemplate, playerName, currentVariableValues());
-            graphics.text(this.font, "Preview", leftX + PADDING, previewY, GuiUtil.TEXT_MUTED, false);
-            graphics.text(this.font, preview, leftX + PADDING, previewY + 10, GuiUtil.TEXT_PRIMARY, false);
-        }
-
-        graphics.text(this.font, "History", rightX + PADDING, topY + PADDING - 2, GuiUtil.TEXT_PRIMARY, false);
-        renderHistoryLog(graphics);
-        renderMultiplierResults(graphics);
-
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        boolean overHistory = mouseX >= rightX && mouseX <= rightX + COLUMN_WIDTH
-                && mouseY >= historyLogTop && mouseY <= historyLogTop + HISTORY_LOG_HEIGHT;
-        if (overHistory) {
-            int maxOffset = Math.max(0, historyLines.size() - (HISTORY_LOG_HEIGHT / this.font.lineHeight));
-            historyScrollOffset = Math.clamp(historyScrollOffset - (int) Math.signum(scrollY), 0, maxOffset);
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-    }
-
-    // --- Left column: header, actions, variables, execute, history button ---
-
-    private void rebuildLeftColumn() {
-        // Lay out once to measure the column, then again with the panels sized
-        // and centred for it. The second pass ends at the same height.
-        topY = (this.height - panelHeight) / 2;
-        int bottom = layoutLeftColumn();
-        int needed = Math.max(PANEL_HEIGHT, bottom - topY + PADDING);
-        if (needed != panelHeight) {
-            panelHeight = needed;
-            topY = (this.height - panelHeight) / 2;
-            layoutLeftColumn();
-        }
-    }
-
-    /** Places the left column's widgets from topY and returns where it ends. */
-    private int layoutLeftColumn() {
-        leftDynamicWidgets.forEach(this::removeWidget);
-        leftDynamicWidgets.clear();
+        w = Math.min(438,width-12);
+        h = Math.min(270,height-10);
+        x = (width-w)/2;
+        y = (height-h)/2;
+        split = x+w/3;
+        clearWidgets();
+        rows.clear();
         varFields.clear();
-        leftLabels.clear();
-        leftSeparators.clear();
-
-        int y = topY + PADDING + 24;
-        addWidget(new ActionButton(this.font, leftX + PADDING, y, COLUMN_WIDTH - PADDING * 2, 16,
-                Component.literal("Change target"), GuiUtil.SURFACE,
-                () -> Minecraft.getInstance().gui.setScreen(new PlayerSelectorScreen())), y, 16);
-        y += 16;
-        y = separator(y, 10);
-
-        y = layoutActionButtons(y);
-        y = separator(y, 10);
-
-        y = layoutVariableFields(y);
-        y += 4;
-
-        previewY = y;
-        y += 22;
-        y = separator(y, 10);
-
-        y = layoutExecuteArea(y);
-        y += 8;
-
-        if (ActionsManager.config.showHistoryButton) {
-            addWidget(new ActionButton(this.font, leftX + PADDING, y, COLUMN_WIDTH - PADDING * 2, 18,
-                    Component.literal("Show History"), GuiUtil.SURFACE, this::requestHistory), y, 18);
-            y += 18;
+        executeButton = null;
+        button(x+w-28,y+6,21,21,Component.translatable("smthsmoderation.close"),0,this::onClose).icon(Glyph.CLOSE);
+        button(x+w-54,y+6,21,21,label("settings"),0,
+            () -> Minecraft.getInstance().gui.setScreen(new SettingsPanel(this))).icon(Glyph.SETTINGS);
+        button(x+w-80,y+6,21,21,label("players"),0,
+            () -> Minecraft.getInstance().gui.setScreen(new PlayerSelectorScreen())).icon(Glyph.BACK);
+        search = new EditBox(font,x+24,y+45,split-x-35,10,label("search"));
+        search.setBordered(false);
+        search.setHint(label("search"));
+        search.setValue(query);
+        search.setResponder(q -> {query=q; offset=0; rebuildRows();});
+        addRenderableWidget(search);
+        rebuildRows();
+        if(currentAction==null) return;
+        int left=split+8, right=x+w-8, area=right-left, bottom=y+h-25;
+        if(history) {
+            int count=(h-86)/12;
+            if(historyLines.size()>count) addRenderableWidget(new ScrollRail(right-6,y+53,h-86,historyLines.size(),count,()->scroll,v->scroll=v));
+            button(left,bottom,area,18,label("back"),GuiUtil.SURFACE,() -> {history=false;scroll=0;init();});
+            return;
         }
-
-        historyLogTop = topY + PADDING + 20;
+        int top=y+53;
+        int fy=top-scroll;
+        for(CommandVariable v:currentAction.variables) {
+            EditBox field=new PanelField(font,left,fy,area-8,18,Component.literal(v.name));
+            field.setMaxLength(128);
+            field.setHint(Component.literal(v.name));
+            field.setValue(values.getOrDefault(v.name,""));
+            field.setResponder(s -> {values.put(v.name,s); updateExecuteButtonState();});
+            field.setEditable(!showingConfirmation);
+            varFields.put(v.name,field);
+            if(fy>=top && fy+18<=bottom-34) addRenderableWidget(field);
+            fy+=20;
+            int cx=left;
+            List<String> presets=new ArrayList<>(v.getPresetList());
+            if(currentAction.smartMultiplierEnabled && currentAction.targetVariableForPM.equalsIgnoreCase(v.name))
+                presets.add(null);
+            for(String preset:presets) {
+                String s=preset==null?label("auto").getString():preset;
+                int cw=Math.min(area-8,font.width(s)+12);
+                if(cx+cw>right-8){cx=left;fy+=18;}
+                if(fy>=top && fy+14<=bottom-34) {
+                    var chip=button(cx,fy,cw,14,Component.literal(font.plainSubstrByWidth(s,cw-6)),GuiUtil.SURFACE,()->{
+                        if(preset==null) applyPenaltyMultiplier(field);
+                        else field.setValue(field.getValue().equals(preset)?"":preset);
+                        init();
+                    });
+                    chip.active=!showingConfirmation;
+                    chip.setSelected(preset!=null && preset.equals(field.getValue()));
+                }
+                cx+=cw+3;
+            }
+            if(!presets.isEmpty()) fy+=18;
+            fy+=4;
+        }
+        contentHeight=fy+scroll-top;
+        if(contentHeight>h-112){
+            addRenderableWidget(new ScrollRail(right-6,top,h-112,contentHeight,h-112,()->scroll,v->{scroll=v;init();}));
+        }
+        if(showingConfirmation || ActionsManager.config.showHistoryButton){
+            int bw=Math.min(80,area/3);
+            button(left,bottom,bw,18,label(showingConfirmation?"cancel":"history"),GuiUtil.SURFACE,()->{
+                if(showingConfirmation) showingConfirmation=false;
+                else {history=true; scroll=0; requestHistory();}
+                init();
+            });
+            left+=bw+5;
+        }
+        executeButton=button(left,bottom,right-left,18,showingConfirmation?label("confirm",currentAction.type):label("execute"),
+            showingConfirmation?0xFF77383D:0xFF314F80,()->{
+                if(currentAction.requiresConfirmation && !showingConfirmation){showingConfirmation=true;init();return;}
+                executeButton.active=false;
+                executeCurrentAction();
+                onClose();
+            });
         updateExecuteButtonState();
-        return y;
     }
 
-    private int separator(int y, int gapAfter) {
-        leftSeparators.add(new int[]{leftX + PADDING, y + 4, COLUMN_WIDTH - PADDING * 2});
-        return y + 4 + 1 + gapAfter;
+    private void updateExecuteButtonState(){
+        if(executeButton!=null) executeButton.active=currentAction.variables.stream()
+            .noneMatch(v -> v.isRequired && values.getOrDefault(v.name,"").isBlank());
     }
 
-    private int layoutActionButtons(int startY) {
-        int x = leftX + PADDING;
-        int y = startY;
-        int rowHeight = 20;
-        for (int i = 0; i < configActions.size(); i++) {
-            ModerationAction action = configActions.get(i);
-            int width = this.font.width(action.type) + 14;
-            if (x + width > leftX + COLUMN_WIDTH - PADDING) {
-                x = leftX + PADDING;
-                y += rowHeight + 5;
-            }
-            int index = i;
-            ActionButton button = new ActionButton(this.font, x, y, width, rowHeight - 2,
-                    Component.literal(action.type), action.getColor(), () -> selectAction(index));
-            button.setSelected(i == selectedIndex);
-            if (action.description != null && !action.description.isEmpty()) {
-                button.setTooltip(Tooltip.create(Component.literal(action.description)));
-            }
-            addWidget(button, y, rowHeight);
-            x += width + 5;
+    private int capacity(){return Math.max(1,(h-68)/22);}
+    private List<ModerationAction> matches(){
+        return configActions.stream().filter(a -> a.type.toLowerCase(Locale.ROOT)
+            .contains(query.toLowerCase(Locale.ROOT))).toList();
+    }
+    private void rebuildRows(){
+        rows.forEach(this::removeWidget);
+        rows.clear();
+        var list=matches();
+        offset=Math.clamp(offset,0,Math.max(0,list.size()-capacity()));
+        if(list.size()>capacity()) rows.add(addRenderableWidget(new ScrollRail(split-11,y+63,capacity()*22-1,list.size(),capacity(),()->offset,v->{offset=v;rebuildRows();})));
+        for(int i=offset;i<Math.min(list.size(),offset+capacity());i++){
+            var action=list.get(i);
+            int rw=split-x-(list.size()>capacity()?17:12);
+            var row=button(x+6,y+63+22*(i-offset),rw,21,Component.literal(font.plainSubstrByWidth(action.type,rw-26)),
+                action.getColor(),()->{
+                    if(currentAction!=action) values.clear();
+                    currentAction=action;
+                    showingConfirmation=history=false;
+                    scroll=0;
+                    init();
+                });
+            row.asRow();
+            row.setSelected(action==currentAction);
+            rows.add(row);
         }
-        return y + rowHeight;
     }
 
-    private int layoutVariableFields(int startY) {
-        if (currentAction == null) return startY;
-        int y = startY;
-        for (CommandVariable variable : currentAction.variables) {
-            leftLabels.add(new TextLine(variable.name, leftX + PADDING, y, GuiUtil.TEXT_MUTED));
-            y += 11;
-            EditBox field = new EditBox(this.font, leftX + PADDING, y, 130, 16, Component.literal(variable.name));
-            field.setMaxLength(64);
-            field.setResponder(text -> updateExecuteButtonState());
-            addWidget(field, y, 16);
-            varFields.put(variable.name, field);
-            y += 20;
+    @Override public boolean mouseScrolled(double mx,double my,double dx,double dy){
+        int dir=-(int)Math.signum(dy);
+        if(mx<split){offset+=dir;rebuildRows();}
+        else if(history) scroll=Math.clamp(scroll+dir,0,Math.max(0,historyLines.size()-(h-86)/12));
+        else {scroll=Math.clamp(scroll+dir*18,0,Math.max(0,contentHeight-(h-112)));init();}
+        return true;
+    }
 
-            List<String> presets = variable.getPresetList();
-            boolean showPenaltyChip = currentAction.smartMultiplierEnabled
-                    && currentAction.targetVariableForPM.equalsIgnoreCase(variable.name);
-            if (!presets.isEmpty() || showPenaltyChip) {
-                int chipX = leftX + PADDING;
-                for (String preset : presets) {
-                    int chipWidth = this.font.width(preset) + 8;
-                    ActionButton chip = new ActionButton(this.font, chipX, y, chipWidth, 14,
-                            Component.literal(preset), GuiUtil.SURFACE, () -> field.setValue(preset));
-                    addWidget(chip, y, 14);
-                    chipX += chipWidth + 4;
+    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta){
+        g.fill(0,0,width,height,0x65000000);
+        Ui.box(g,x,y,w,h,Ui.BACKGROUND,Ui.OUTLINE);
+        g.fill(x+1,y+1,x+w-1,y+33,0xFF1F2127);
+        g.fill(x+1,y+33,split,y+h-1,0xFF1B1D23);
+        Ui.box(g,x+6,y+39,split-x-12,19,0xFF121419,search.isFocused()?0xFF50759A:0xFF303641);
+        Glyph.SEARCH.draw(g,x+11,y+44,0xFF929DAE);
+        if(rows.isEmpty()) Ui.text(g,label("no_actions"),x+10,y+69,split-x-16,Ui.MUTED);
+        g.fill(split,y+33,split+1,y+h-1,Ui.OUTLINE);
+        Ui.head(g,PlayerLookup.skin(playerName),x+8,y+6,21);
+        g.text(font,playerName,x+36,y+6,Ui.TEXT,false);
+        int ping=PlayerLookup.ping(playerName);
+        String status=Component.translatable("smthsmoderation.players."+(ping<0?"offline":"online")).getString();
+        g.text(font,status+(ping<0?"":" · "+ping+" ms"),x+36,y+18,ping<0?Ui.MUTED:0xFF69DAA0,false);
+        int left=split+8, area=x+w-left-8;
+        if(currentAction!=null){
+            Ui.text(g,history?label("history.title",playerName):Component.literal(currentAction.description),left,y+39,history || contentHeight>h-112 ? area-44 : area,Ui.MUTED);
+            if(history){
+                for(int i=scroll;i<Math.min(historyLines.size(),scroll+(h-86)/12);i++)
+                    Ui.text(g,Component.literal(historyLines.get(i)),left,y+54+12*(i-scroll),area-9,Ui.TEXT);
+            }else{
+                String cmd=CommandTemplate.fill(currentAction.commandTemplate,playerName,currentVariableValues());
+                int available=area-8;
+                String first=font.plainSubstrByWidth(cmd,available);
+                if(first.length()<cmd.length()){
+                    int space=first.lastIndexOf(" ");
+                    if(space>0) first=first.substring(0,space);
+                    String second=cmd.substring(first.length()).stripLeading();
+                    Ui.box(g,left,y+h-57,area,28,0xFF101116,Ui.OUTLINE);
+                    g.text(font,first,left+4,y+h-53,Ui.TEXT,false);
+                    if(font.width(second)>available) second=font.plainSubstrByWidth(second,available-10)+"...";
+                    g.text(font,second,left+4,y+h-42,Ui.TEXT,false);
+                }else{
+                    Ui.box(g,left,y+h-46,area,17,0xFF101116,Ui.OUTLINE);
+                    g.text(font,cmd,left+4,y+h-42,Ui.TEXT,false);
                 }
-                if (showPenaltyChip) {
-                    int chipWidth = this.font.width("PM") + 8;
-                    ActionButton pmChip = new ActionButton(this.font, chipX, y, chipWidth, 14,
-                            Component.literal("PM"), 0xFFB33A3A, () -> applyPenaltyMultiplier(field));
-                    addWidget(pmChip, y, 14);
-                }
-                y += 19;
             }
-            y += 4;
         }
-        return y;
+        super.extractRenderState(g,mx,my,delta);
     }
-
+    @Override public boolean isPauseScreen(){return false;}
+    @Override public void onClose(){instance=null;super.onClose();}
     private void applyPenaltyMultiplier(EditBox field) {
         int count = infractionCounts.getOrDefault(currentAction.type, 0);
         long minutes = PenaltyMultiplier.applyToBaseDuration(currentAction.basePenaltyTime, count,
                 currentAction.multiplierStep, currentAction.multiplierMax);
         if (minutes > 0) field.setValue(TimeUtils.formatMinutes(minutes));
         updateExecuteButtonState();
-    }
-
-    private int layoutExecuteArea(int startY) {
-        executeButton = new ActionButton(this.font, leftX + PADDING, startY, COLUMN_WIDTH - PADDING * 2, 22,
-                Component.literal("Execute"), 0xFF3E7D44, this::onExecutePressed);
-        addWidget(executeButton, startY, 22);
-
-        int halfWidth = (COLUMN_WIDTH - PADDING * 2 - 6) / 2;
-        confirmYes = new ActionButton(this.font, leftX + PADDING, startY, halfWidth, 22,
-                Component.literal("Confirm"), 0xFF3E7D44, () -> {
-            showingConfirmation = false;
-            executeCurrentAction();
-            updateExecuteButtonState();
-        });
-        confirmNo = new ActionButton(this.font, leftX + PADDING + halfWidth + 6, startY, halfWidth, 22,
-                Component.literal("Cancel"), 0xFFB33A3A, () -> {
-            showingConfirmation = false;
-            updateExecuteButtonState();
-        });
-        addWidget(confirmYes, startY, 22);
-        addWidget(confirmNo, startY, 22);
-        return startY + 22;
-    }
-
-    private int addWidget(AbstractWidget widget, int y, int height) {
-        leftDynamicWidgets.add(widget);
-        this.addRenderableWidget(widget);
-        return y;
-    }
-
-    private void selectAction(int index) {
-        if (index < 0 || index >= configActions.size()) return;
-        selectedIndex = index;
-        currentAction = configActions.get(index);
-        showingConfirmation = false;
-        infractionCounts.clear();
-        rebuildLeftColumn();
-    }
-
-    private void onExecutePressed() {
-        if (currentAction == null) return;
-        if (currentAction.requiresConfirmation && !showingConfirmation) {
-            showingConfirmation = true;
-        } else {
-            showingConfirmation = false;
-            executeCurrentAction();
-        }
-        updateExecuteButtonState();
-    }
-
-    private void updateExecuteButtonState() {
-        if (executeButton == null) return;
-        boolean allRequiredFilled = currentAction != null && currentAction.variables.stream()
-                .filter(v -> v.isRequired)
-                .allMatch(v -> varFields.containsKey(v.name) && !varFields.get(v.name).getValue().isBlank());
-
-        executeButton.visible = !showingConfirmation;
-        executeButton.active = !showingConfirmation && allRequiredFilled;
-        confirmYes.visible = showingConfirmation;
-        confirmNo.visible = showingConfirmation;
     }
 
     private Map<String, String> currentVariableValues() {
@@ -367,7 +287,7 @@ public class ModerationScreen extends Screen {
         awaitingHistory = true;
         infractionCounts.clear();
         historyLines.clear();
-        historyLines.add("Fetching history for " + playerName + "...");
+        historyLines.add(label("history.waiting").getString());
         var connection = Minecraft.getInstance().getConnection();
         if (connection != null) {
             connection.sendCommand("history " + playerName + " " + ActionsManager.config.historyCommandLimit);
@@ -376,7 +296,9 @@ public class ModerationScreen extends Screen {
 
     public static void appendHistoryLine(String rawMessage) {
         if (instance == null || !instance.awaitingHistory) return;
+        if (instance.historyLines.size()==1 && instance.historyLines.getFirst().equals(instance.label("history.waiting").getString())) instance.historyLines.clear();
         instance.historyLines.add(rawMessage);
+        if(instance.history && instance.historyLines.size()>(instance.h-86)/12) instance.init();
 
         String lower = rawMessage.toLowerCase(Locale.ROOT);
         for (ModerationAction action : instance.configActions) {
@@ -391,35 +313,4 @@ public class ModerationScreen extends Screen {
         }
     }
 
-    private void renderHistoryLog(GuiGraphicsExtractor graphics) {
-        int lineHeight = this.font.lineHeight + 2;
-        int visibleLines = HISTORY_LOG_HEIGHT / lineHeight;
-        graphics.enableScissor(rightX + PADDING, historyLogTop, rightX + COLUMN_WIDTH - PADDING, historyLogTop + HISTORY_LOG_HEIGHT);
-        int end = Math.min(historyLines.size(), historyScrollOffset + visibleLines);
-        for (int i = historyScrollOffset; i < end; i++) {
-            int y = historyLogTop + (i - historyScrollOffset) * lineHeight;
-            graphics.text(this.font, historyLines.get(i), rightX + PADDING, y, GuiUtil.TEXT_MUTED, false);
-        }
-        graphics.disableScissor();
-    }
-
-    private void renderMultiplierResults(GuiGraphicsExtractor graphics) {
-        int y = historyLogTop + HISTORY_LOG_HEIGHT + 10;
-        graphics.fill(rightX + PADDING, y - 6, rightX + COLUMN_WIDTH - PADDING, y - 5, GuiUtil.PANEL_BORDER);
-
-        if (currentAction == null || !currentAction.smartMultiplierEnabled || currentAction.multiplierKeyword.isEmpty()) {
-            graphics.text(this.font, "No multipliers active", rightX + PADDING, y, GuiUtil.TEXT_MUTED, false);
-            return;
-        }
-        int count = infractionCounts.getOrDefault(currentAction.type, 0);
-        if (count == 0) {
-            graphics.text(this.font, "No multipliers active", rightX + PADDING, y, GuiUtil.TEXT_MUTED, false);
-            return;
-        }
-        double multiplier = PenaltyMultiplier.compute(count, currentAction.multiplierStep, currentAction.multiplierMax);
-        long totalMinutes = TimeUtils.multiplyMinutes(TimeUtils.parseMinutes(currentAction.basePenaltyTime), multiplier);
-        String line = currentAction.type + "  x" + String.format(Locale.ROOT, "%.2f", multiplier)
-                + "  (" + currentAction.basePenaltyTime + " × " + count + " = " + TimeUtils.formatMinutes(totalMinutes) + ")";
-        graphics.text(this.font, line, rightX + PADDING, y, GuiUtil.ACCENT, false);
-    }
 }

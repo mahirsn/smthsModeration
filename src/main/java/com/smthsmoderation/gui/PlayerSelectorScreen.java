@@ -22,11 +22,11 @@ import java.util.UUID;
 public class PlayerSelectorScreen extends Screen {
 
     private static final int PANEL_WIDTH = 270;
-    private static final int PANEL_HEIGHT = 320;
+    private int panelHeight;
     private static final int PADDING = 14;
     private static final int ROW_HEIGHT = 24;
     private static final int ROW_GAP = 3;
-    private static final int VISIBLE_ROWS = 8;
+    private int visibleRows;
 
     private record PlayerData(String name, UUID uuid) {
     }
@@ -46,34 +46,40 @@ public class PlayerSelectorScreen extends Screen {
 
     @Override
     protected void init() {
+        visibleRows = Math.clamp((height - 94) / (ROW_HEIGHT + ROW_GAP),1,7);
+        panelHeight = 78 + visibleRows * (ROW_HEIGHT + ROW_GAP);
         panelX = (this.width - PANEL_WIDTH) / 2;
-        panelY = (this.height - PANEL_HEIGHT) / 2;
+        panelY = (this.height - panelHeight) / 2;
 
-        searchField = new EditBox(this.font, panelX + PADDING, panelY + 30, PANEL_WIDTH - PADDING * 2, 18, Component.literal("Search"));
+        searchField = new EditBox(font,panelX+PADDING+18,panelY+45,PANEL_WIDTH-PADDING*2-24,10,Component.translatable("smthsmoderation.players.search"));
+        searchField.setBordered(false);
+        searchField.setHint(Component.translatable("smthsmoderation.players.search"));
+        addRenderableWidget(new ActionButton(font,panelX+PANEL_WIDTH-29,panelY+5,21,21,Component.translatable("smthsmoderation.close"),0,this::onClose).icon(Glyph.CLOSE));
         searchField.setMaxLength(64);
         searchField.setResponder(this::filterPlayers);
         this.addRenderableWidget(searchField);
-        this.setInitialFocus(searchField);
 
         loadOnlinePlayers();
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.fill(0, 0, this.width, this.height, 0x80000000);
-        GuiUtil.drawPanel(graphics, panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT);
-        graphics.text(this.font, "Player Selector", panelX + 14, panelY + 12, GuiUtil.TEXT_PRIMARY, false);
-        graphics.fill(panelX + 14, panelY + 60, panelX + PANEL_WIDTH - 14, panelY + 61, GuiUtil.PANEL_BORDER);
+        graphics.fill(0,0,width,height,0x65000000);
+        Ui.box(graphics,panelX,panelY,PANEL_WIDTH,panelHeight,Ui.BACKGROUND,Ui.OUTLINE);
+        graphics.fill(panelX+1,panelY+1,panelX+PANEL_WIDTH-1,panelY+33,0xFF1F2127);
+        Ui.box(graphics,panelX+PADDING,panelY+39,PANEL_WIDTH-2*PADDING,19,0xFF121419,searchField.isFocused()?0xFF50759A:0xFF303641);
+        Glyph.SEARCH.draw(graphics,panelX+PADDING+5,panelY+44,0xFF929DAE);
+        graphics.text(this.font, Component.translatable("smthsmoderation.players.title"), panelX + 14, panelY + 12, GuiUtil.TEXT_PRIMARY, false);
         if (filtered.isEmpty()) {
-            graphics.text(this.font, "No players found", panelX + 14, panelY + 70, GuiUtil.TEXT_MUTED, false);
+            graphics.text(this.font, Component.translatable("smthsmoderation.players.empty"), panelX + 14, panelY + 70, GuiUtil.TEXT_MUTED, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        boolean enter = event.key() == 257 || event.key() == 335; // ENTER / KP_ENTER
-        if (enter && searchField.isFocused() && !searchField.getValue().isBlank()) {
+        boolean enter = event.isConfirmation();
+        if (enter && searchField.isFocused() && com.smthsmoderation.util.PlayerLookup.isValidName(searchField.getValue().trim())) {
             openModerationScreen(searchField.getValue().trim(), null);
             return true;
         }
@@ -82,7 +88,7 @@ public class PlayerSelectorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        int maxOffset = Math.max(0, filtered.size() - VISIBLE_ROWS);
+        int maxOffset = Math.max(0, filtered.size() - visibleRows);
         scrollOffset = Math.clamp(scrollOffset - (int) Math.signum(scrollY), 0, maxOffset);
         rebuildVisibleRows();
         return true;
@@ -113,7 +119,8 @@ public class PlayerSelectorScreen extends Screen {
         rowWidgets.clear();
 
         int listTop = panelY + 70;
-        int end = Math.min(filtered.size(), scrollOffset + VISIBLE_ROWS);
+        if(filtered.size()>visibleRows) rowWidgets.add(addRenderableWidget(new ScrollRail(panelX+PANEL_WIDTH-13,listTop,visibleRows*(ROW_HEIGHT+ROW_GAP),filtered.size(),visibleRows,()->scrollOffset,v->{scrollOffset=v;rebuildVisibleRows();})));
+        int end = Math.min(filtered.size(), scrollOffset + visibleRows);
         for (int i = scrollOffset; i < end; i++) {
             PlayerData data = filtered.get(i);
             int rowY = listTop + (i - scrollOffset) * (ROW_HEIGHT + ROW_GAP);
@@ -141,7 +148,12 @@ public class PlayerSelectorScreen extends Screen {
 
             Identifier skin = PlayerSkins.resolve(data.uuid());
             int iconSize = height - 6;
-            graphics.blit(RenderPipelines.GUI_TEXTURED, skin, getX() + 3, getY() + 3, 8, 8, iconSize, iconSize, 8, 8, 64, 64);
+            Ui.head(graphics,skin,getX()+3,getY()+3,iconSize);
+            int ping = com.smthsmoderation.util.PlayerLookup.ping(data.name());
+            String ms = ping < 0 ? "" : ping + " ms";
+            graphics.text(font,ms,getX()+width-font.width(ms)-7,getY()+8,Ui.MUTED,false);
+            int color = com.smthsmoderation.voice.VoiceMonitor.glowColor(data.uuid());
+            if(color != 0) Ui.alertIcon(graphics,com.smthsmoderation.voice.VoiceAnalyzer.Alert.LOUD,getX()+width-66,getY()+7,color);
             graphics.text(font, data.name(), getX() + 3 + iconSize + 8, getY() + (height - font.lineHeight) / 2, GuiUtil.TEXT_PRIMARY, false);
         }
 

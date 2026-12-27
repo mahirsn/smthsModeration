@@ -22,28 +22,44 @@ public final class ActionsManager {
     private static final Path ACTIONS_PATH = Path.of("config", "smthsmoderation_actions.json");
     private static final Path CONFIG_PATH = Path.of("config", "smthsmoderation_config.json");
     private static final Type ACTIONS_LIST_TYPE = new TypeToken<List<ModerationAction>>() {}.getType();
+    public static void storeActions(List<ModerationAction> updated) throws IOException {
+        persist(ACTIONS_PATH, updated);
+        actions = updated;
+    }
+
+    public static void storeConfig(ModConfig updated) throws IOException {
+        persist(CONFIG_PATH, updated);
+        config = updated;
+    }
+
+    private static void persist(Path path, Object value) throws IOException {
+        Files.createDirectories(path.getParent());
+        Path temp = Files.createTempFile(path.getParent(), "smths", ".tmp");
+        try {
+            Files.writeString(temp, GSON.toJson(value));
+            Files.move(temp, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
 
     public static List<ModerationAction> actions = new ArrayList<>();
-    public static ModConfig config = new ModConfig();
+    public static volatile ModConfig config = new ModConfig();
+
 
     private ActionsManager() {
     }
 
     public static void load() {
         config = readJson(CONFIG_PATH, ModConfig.class, new ModConfig());
+        if (config.voice == null) config.voice = new ModConfig.Voice();
 
         List<ModerationAction> loaded = readJson(ACTIONS_PATH, ACTIONS_LIST_TYPE, null);
-        actions = (loaded != null && !loaded.isEmpty()) ? loaded : createDefaults();
-        if (loaded == null || loaded.isEmpty()) save();
+        actions = (loaded != null) ? loaded : createDefaults();
+        if (!Files.exists(ACTIONS_PATH)) writeJson(ACTIONS_PATH, actions);
     }
 
-    public static void save() {
-        writeJson(ACTIONS_PATH, actions);
-    }
 
-    public static void saveConfig() {
-        writeJson(CONFIG_PATH, config);
-    }
 
     private static <T> T readJson(Path path, Type type, T fallback) {
         try {

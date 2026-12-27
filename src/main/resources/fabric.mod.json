@@ -12,6 +12,7 @@
   "icon": "assets/smthsmoderation/logo.png",
   "environment": "client",
   "entrypoints": {
+    "voicechat": ["com.smthsmoderation.voice.VoicePlugin"],
     "client": [
       "com.smthsmoderation.SmthsmoderationModClient"
     ],
@@ -26,7 +27,6 @@
     "fabricloader": ">=0.19.5",
     "minecraft": "~26.3",
     "java": ">=25",
-    "fabric-api": "*",
-    "cloth-config2": ">=26.3.158"
+    "fabric-api": "*"
   }
 }

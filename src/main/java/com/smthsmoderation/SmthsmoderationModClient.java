@@ -5,6 +5,9 @@ import com.smthsmoderation.chat.ChatBacklog;
 import com.smthsmoderation.config.ActionsManager;
 import com.smthsmoderation.gui.ModerationScreen;
 import com.smthsmoderation.gui.PlayerSelectorScreen;
+import com.smthsmoderation.voice.*;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -34,6 +37,10 @@ public class SmthsmoderationModClient implements ClientModInitializer {
         registerShiftClickHandler();
         registerCommands();
         registerChatListeners();
+        ClientTickEvents.END_CLIENT_TICK.register(VoiceMonitor::tick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> VoiceMonitor.clear());
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation", "speakers"), VoiceHud::render);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation", "alerts"), AlertToasts::render);
     }
 
     private void registerKeybind() {
@@ -41,7 +48,9 @@ public class SmthsmoderationModClient implements ClientModInitializer {
         KeyMapping openKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping(KEY_TRANSLATION, InputConstants.Type.KEYBOARD, InputConstants.KEY_K, category));
 
+        AlertToasts.key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.smthsmoderation.alert", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, category));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            while (AlertToasts.key.consumeClick()) if (ActionsManager.config.modEnabled) AlertToasts.openNewest();
             while (openKey.consumeClick()) {
                 if (ActionsManager.config.modEnabled) {
                     client.gui.setScreen(new PlayerSelectorScreen());
@@ -72,7 +81,13 @@ public class SmthsmoderationModClient implements ClientModInitializer {
     private void registerCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("smthsmoderation").executes(this::openPlayerSelector));
-            dispatcher.register(ClientCommands.literal("moderate").executes(this::openPlayerSelector));
+            dispatcher.register(ClientCommands.literal("moderate").executes(this::openPlayerSelector)
+                .then(ClientCommands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word()).executes(ctx -> {
+                    String name = ctx.getArgument("name", String.class);
+                    if (!ActionsManager.config.modEnabled || !com.smthsmoderation.util.PlayerLookup.isValidName(name)) return 0;
+                    Minecraft.getInstance().execute(() -> Minecraft.getInstance().gui.setScreen(new ModerationScreen(name, null)));
+                    return 1;
+                })));
         });
     }
 

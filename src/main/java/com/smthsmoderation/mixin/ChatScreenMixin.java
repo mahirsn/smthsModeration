@@ -23,6 +23,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ChatScreen.class)
 public class ChatScreenMixin {
+    @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
+    private void clickAlert(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
+        if (event.button() == 0 && com.smthsmoderation.voice.AlertToasts.click(event.x(),event.y())) cir.setReturnValue(true);
+    }
 
     @Inject(method = "handleComponentClicked", at = @At("HEAD"), cancellable = true)
     private void onComponentClicked(Style style, boolean unused, CallbackInfoReturnable<Boolean> cir) {
