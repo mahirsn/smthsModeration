@@ -70,8 +70,10 @@ public class PlayerSelectorScreen extends Screen {
         Ui.box(graphics,panelX+PADDING,panelY+39,PANEL_WIDTH-2*PADDING,19,0xFF121419,searchField.isFocused()?0xFF50759A:0xFF303641);
         Glyph.SEARCH.draw(graphics,panelX+PADDING+5,panelY+44,0xFF929DAE);
         graphics.text(this.font, Component.translatable("smthsmoderation.players.title"), panelX + 14, panelY + 12, GuiUtil.TEXT_PRIMARY, false);
+        String count=filtered.size()+" / "+allPlayers.size();
+        graphics.text(font,count,panelX+PANEL_WIDTH-38-font.width(count),panelY+12,Ui.MUTED,false);
         if (filtered.isEmpty()) {
-            graphics.text(this.font, Component.translatable("smthsmoderation.players.empty"), panelX + 14, panelY + 70, GuiUtil.TEXT_MUTED, false);
+            graphics.text(this.font, Component.translatable(searchField.getValue().isBlank()?"smthsmoderation.players.empty":"smthsmoderation.players.no_match"), panelX + 14, panelY + 70, GuiUtil.TEXT_MUTED, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
@@ -102,6 +104,7 @@ public class PlayerSelectorScreen extends Screen {
                 allPlayers.add(new PlayerData(info.getProfile().name(), info.getProfile().id()));
             }
         }
+        allPlayers.sort(java.util.Comparator.comparing(PlayerData::name,String.CASE_INSENSITIVE_ORDER));
         filterPlayers(searchField == null ? "" : searchField.getValue());
     }
 
@@ -109,7 +112,7 @@ public class PlayerSelectorScreen extends Screen {
         String lower = query.toLowerCase(Locale.ROOT).trim();
         filtered = lower.isEmpty()
                 ? new ArrayList<>(allPlayers)
-                : allPlayers.stream().filter(p -> p.name().toLowerCase(Locale.ROOT).contains(lower)).toList();
+                : allPlayers.stream().filter(p -> p.name().toLowerCase(Locale.ROOT).contains(lower)).sorted(java.util.Comparator.comparingInt(p->p.name().equalsIgnoreCase(lower)?0:p.name().toLowerCase(Locale.ROOT).startsWith(lower)?1:2)).toList();
         scrollOffset = 0;
         rebuildVisibleRows();
     }
@@ -131,7 +134,7 @@ public class PlayerSelectorScreen extends Screen {
     }
 
     private void openModerationScreen(String name, UUID uuid) {
-        Minecraft.getInstance().gui.setScreen(new ModerationScreen(name, uuid));
+        Minecraft.getInstance().gui.setScreen(new ModerationScreen(name,uuid));
     }
 
     private class PlayerRow extends AbstractWidget {
@@ -149,7 +152,11 @@ public class PlayerSelectorScreen extends Screen {
             Identifier skin = PlayerSkins.resolve(data.uuid());
             int iconSize = height - 6;
             Ui.head(graphics,skin,getX()+3,getY()+3,iconSize);
-            int ping = com.smthsmoderation.util.PlayerLookup.ping(data.name());
+            var connection=Minecraft.getInstance().getConnection();
+            var info=connection==null?null:connection.getPlayerInfo(data.uuid());
+            int ping=info==null?-1:info.getLatency();
+            if(com.smthsmoderation.voice.PlayerFocus.selected(data.name()))
+                Glyph.EYE.draw(graphics,getX()+width-82,getY()+7,0xFF8CE4BE);
             String ms = ping < 0 ? "" : ping + " ms";
             graphics.text(font,ms,getX()+width-font.width(ms)-7,getY()+8,Ui.MUTED,false);
             int color = com.smthsmoderation.voice.VoiceMonitor.glowColor(data.uuid());

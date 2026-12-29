@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.smthsmoderation.chat.ChatBacklog;
 import com.smthsmoderation.config.ActionsManager;
 import com.smthsmoderation.gui.ModerationScreen;
+import com.smthsmoderation.gui.QuickWheel;
 import com.smthsmoderation.gui.PlayerSelectorScreen;
 import com.smthsmoderation.voice.*;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -34,11 +35,24 @@ public class SmthsmoderationModClient implements ClientModInitializer {
     public void onInitializeClient() {
         ActionsManager.load();
         registerKeybind();
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation","quickwheel"), QuickWheel::draw);
         registerShiftClickHandler();
         registerCommands();
         registerChatListeners();
+        com.smthsmoderation.api.LocalTools.INSTANCE.register();
         ClientTickEvents.END_CLIENT_TICK.register(VoiceMonitor::tick);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> VoiceMonitor.clear());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            QuickWheel.cancel();
+            PlayerFocus.clear();
+            com.smthsmoderation.action.Undo.SESSION.clear();
+            PlayerFocus.connected(false);
+            VoiceMonitor.clear();
+            ChatBacklog.clear();
+            com.smthsmoderation.api.LocalTools.INSTANCE.disconnect();
+            var tools=com.smthsmoderation.api.ToolRegistry.tools();
+            if(tools!=null) tools.disconnect();
+        });
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation", "focus"), PlayerFocus::draw);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation", "speakers"), VoiceHud::render);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("smthsmoderation", "alerts"), AlertToasts::render);
     }
@@ -49,10 +63,15 @@ public class SmthsmoderationModClient implements ClientModInitializer {
                 new KeyMapping(KEY_TRANSLATION, InputConstants.Type.KEYBOARD, InputConstants.KEY_K, category));
 
         AlertToasts.key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.smthsmoderation.alert", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, category));
+        QuickWheel.key=KeyMappingHelper.registerKeyMapping(new KeyMapping("key.smthsmoderation.wheel",InputConstants.Type.KEYBOARD,InputConstants.KEY_LALT,category));
+        PlayerFocus.key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.smthsmoderation.focus", InputConstants.Type.KEYBOARD, InputConstants.KEY_Y, category));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            QuickWheel.tick(client);
+            PlayerFocus.tick(client);
+            while (PlayerFocus.key.consumeClick()) PlayerFocus.toggle(client);
             while (AlertToasts.key.consumeClick()) if (ActionsManager.config.modEnabled) AlertToasts.openNewest();
             while (openKey.consumeClick()) {
-                if (ActionsManager.config.modEnabled) {
+                if (ActionsManager.config.modEnabled && !PlayerFocus.open(client)) {
                     client.gui.setScreen(new PlayerSelectorScreen());
                 }
             }
@@ -67,7 +86,7 @@ public class SmthsmoderationModClient implements ClientModInitializer {
 
             Player target = (Player) entity;
             String name = target.getGameProfile().name();
-            Minecraft.getInstance().gui.setScreen(new ModerationScreen(name, target.getUUID()));
+            Minecraft.getInstance().gui.setScreen(new ModerationScreen(name,target.getUUID()));
             // FAIL, not SUCCESS: per UseEntityCallback's contract SUCCESS still
             // sends the interaction packet, so the server also opened a trade
             // behind the moderation screen. FAIL is the only return that keeps
@@ -85,7 +104,7 @@ public class SmthsmoderationModClient implements ClientModInitializer {
                 .then(ClientCommands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word()).executes(ctx -> {
                     String name = ctx.getArgument("name", String.class);
                     if (!ActionsManager.config.modEnabled || !com.smthsmoderation.util.PlayerLookup.isValidName(name)) return 0;
-                    Minecraft.getInstance().execute(() -> Minecraft.getInstance().gui.setScreen(new ModerationScreen(name, null)));
+                    Minecraft.getInstance().execute(() -> Minecraft.getInstance().gui.setScreen(new ModerationScreen(name,null)));
                     return 1;
                 })));
         });

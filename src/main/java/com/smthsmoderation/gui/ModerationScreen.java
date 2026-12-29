@@ -27,6 +27,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import com.smthsmoderation.util.PlayerLookup;
+import com.smthsmoderation.api.PlayerTools;
+import com.smthsmoderation.api.ToolRegistry;
+import com.smthsmoderation.voice.PlayerFocus;
 
 public class ModerationScreen extends Screen {
     private static ModerationScreen instance;
@@ -43,12 +46,23 @@ public class ModerationScreen extends Screen {
     private EditBox search;
     private ActionButton executeButton;
     private String query = "";
+    private final PlayerTools local=com.smthsmoderation.api.LocalTools.INSTANCE;
+    private final PlayerTools remote=ToolRegistry.tools();
+    private PlayerTools tools=local;
+    private int toolTab=-1,toolPage,toolTick;
+    private List<PlayerTools.Row> toolRows=List.of();
+    private long focusErrorUntil;
 
     public ModerationScreen(String name, UUID uuid) {
         super(Component.translatable("smthsmoderation.moderate.title",name));
         playerName = name;
         configActions.addAll(ActionsManager.actions.stream().filter(a -> a.isVisible).toList());
         if (!configActions.isEmpty()) currentAction = configActions.getFirst();
+    }
+
+    void preset(ModerationAction action,Map<String,String> preset){
+        currentAction=action;
+        values.putAll(preset);
     }
 
     private Component label(String key,Object... args) {
@@ -78,6 +92,20 @@ public class ModerationScreen extends Screen {
         rows.clear();
         varFields.clear();
         executeButton = null;
+        int headerOffset=85;
+        if(remote!=null){
+            toolButton(remote,Component.literal("TE+"),headerOffset);
+            headerOffset+=45;
+        }
+        toolButton(local,label("info"),headerOffset);
+        headerOffset+=45;
+        if(w-headerOffset>=210){
+            var focus=button(x+w-headerOffset-59,y+7,59,19,Component.translatable(PlayerFocus.selected(playerName)?"smthsmoderation.focus.off":"smthsmoderation.focus.target"),GuiUtil.SURFACE,()->{
+                focusErrorUntil=PlayerFocus.select(Minecraft.getInstance(),playerName)?0:System.currentTimeMillis()+1800;
+                init();
+            });
+            focus.setSelected(PlayerFocus.selected(playerName));
+        }
         button(x+w-28,y+6,21,21,Component.translatable("smthsmoderation.close"),0,this::onClose).icon(Glyph.CLOSE);
         button(x+w-54,y+6,21,21,label("settings"),0,
             () -> Minecraft.getInstance().gui.setScreen(new SettingsPanel(this))).icon(Glyph.SETTINGS);
@@ -90,6 +118,7 @@ public class ModerationScreen extends Screen {
         search.setResponder(q -> {query=q; offset=0; rebuildRows();});
         addRenderableWidget(search);
         rebuildRows();
+        if(toolTab>=0){buildTools();return;}
         if(currentAction==null) return;
         int left=split+8, right=x+w-8, area=right-left, bottom=y+h-25;
         if(history) {
@@ -101,15 +130,17 @@ public class ModerationScreen extends Screen {
         int top=y+53;
         int fy=top-scroll;
         for(CommandVariable v:currentAction.variables) {
-            EditBox field=new PanelField(font,left,fy,area-8,18,Component.literal(v.name));
+            String title=v.name+(v.isRequired?" *":"");
+            int labelWidth=Math.min(area/3,Math.max(56,font.width(title)+9));
+            EditBox field=new PanelField(font,left+labelWidth,fy,area-8-labelWidth,18,Component.literal(title));
             field.setMaxLength(128);
-            field.setHint(Component.literal(v.name));
+            field.setTooltip(Tooltip.create(Component.literal(title)));
             field.setValue(values.getOrDefault(v.name,""));
             field.setResponder(s -> {values.put(v.name,s); updateExecuteButtonState();});
             field.setEditable(!showingConfirmation);
             varFields.put(v.name,field);
             if(fy>=top && fy+18<=bottom-34) addRenderableWidget(field);
-            fy+=20;
+            fy+=22;
             int cx=left;
             List<String> presets=new ArrayList<>(v.getPresetList());
             if(currentAction.smartMultiplierEnabled && currentAction.targetVariableForPM.equalsIgnoreCase(v.name))
@@ -117,9 +148,9 @@ public class ModerationScreen extends Screen {
             for(String preset:presets) {
                 String s=preset==null?label("auto").getString():preset;
                 int cw=Math.min(area-8,font.width(s)+12);
-                if(cx+cw>right-8){cx=left;fy+=18;}
-                if(fy>=top && fy+14<=bottom-34) {
-                    var chip=button(cx,fy,cw,14,Component.literal(font.plainSubstrByWidth(s,cw-6)),GuiUtil.SURFACE,()->{
+                if(cx+cw>right-8){cx=left;fy+=20;}
+                if(fy>=top && fy+17<=bottom-34) {
+                    var chip=button(cx,fy,cw,17,Component.literal(font.plainSubstrByWidth(s,cw-6)),GuiUtil.SURFACE,()->{
                         if(preset==null) applyPenaltyMultiplier(field);
                         else field.setValue(field.getValue().equals(preset)?"":preset);
                         init();
@@ -145,6 +176,13 @@ public class ModerationScreen extends Screen {
             });
             left+=bw+5;
         }
+        var undo=com.smthsmoderation.action.Undo.SESSION.get(playerName,System.currentTimeMillis());
+        if(!showingConfirmation && undo!=null){
+            int bw=Math.min(70,area/4);
+            button(left,bottom,bw,18,label("undo"),0xFF674331,
+                ()->Minecraft.getInstance().gui.setScreen(new UndoScreen(this,undo)));
+            left+=bw+5;
+        }
         executeButton=button(left,bottom,right-left,18,showingConfirmation?label("confirm",currentAction.type):label("execute"),
             showingConfirmation?0xFF77383D:0xFF314F80,()->{
                 if(currentAction.requiresConfirmation && !showingConfirmation){showingConfirmation=true;init();return;}
@@ -161,6 +199,65 @@ public class ModerationScreen extends Screen {
     }
 
     private int capacity(){return Math.max(1,(h-68)/22);}
+    private void toolButton(PlayerTools group, Component title, int offset) {
+        boolean active=toolTab>=0 && tools==group;
+        button(x+w-offset-40,y+7,40,19,title,GuiUtil.SURFACE,()->{
+            showingConfirmation=history=false;
+            tools=group;
+            changeTab(active?-1:0);
+        }).setSelected(active);
+    }
+
+    private void changeTab(int next) {
+        if(next>=0) tools.open(next,playerName,null);
+        toolTab=next;
+        toolPage=0;
+        init();
+    }
+
+    private void buildTools() {
+        var tabs=tools.tabs();
+        int left=split+8, area=x+w-left-8;
+        int tw=(area+3)/tabs.size();
+        for(int i=0;i<tabs.size();i++){
+            int tab=i;
+            button(left+i*tw,y+40,tw-3,19,tabs.get(i).title(),GuiUtil.SURFACE,
+                ()->changeTab(tab)).setSelected(tab==toolTab);
+        }
+        toolRows=tools.rows(toolTab,playerName);
+        int capacity=Math.max(1,(h-96)/23);
+        int pages=Math.max(1,(toolRows.size()+capacity-1)/capacity);
+        toolPage=Math.clamp(toolPage,0,pages-1);
+        for(int i=0;i<capacity && i+toolPage*capacity<toolRows.size();i++){
+            var entry=toolRows.get(i+toolPage*capacity);
+            String name=entry.player();
+            var row=button(left,y+65+i*23,area,21,entry.text(),entry.color(),()->{
+                if(entry.action()!=null){
+                    if(entry.action().isEmpty()) return;
+                    toolPage=0;
+                    tools.open(toolTab,playerName,entry.action());
+                    init();
+                }else if(name!=null && !name.equalsIgnoreCase(playerName)){
+                    Minecraft.getInstance().gui.setScreen(new ModerationScreen(name,null));
+                }else changeTab(-1);
+            });
+            row.asRow();
+            row.setTooltip(Tooltip.create(entry.text()));
+        }
+        int bottom=y+h-26;
+        button(left,bottom,area-100,19,label("back"),GuiUtil.SURFACE,()->changeTab(-1));
+        if(pages>1){
+            button(left+area-95,bottom,44,19,Component.literal("< "+(toolPage+1)),GuiUtil.SURFACE,
+                ()->{toolPage--;init();}).active=toolPage>0;
+            button(left+area-47,bottom,47,19,Component.literal(pages+" >"),GuiUtil.SURFACE,
+                ()->{toolPage++;init();}).active=toolPage+1<pages;
+        }
+    }
+
+    @Override public void tick(){
+        super.tick();
+        if(toolTab>=0 && ++toolTick%10==0 && !toolRows.equals(tools.rows(toolTab,playerName)))init();
+    }
     private List<ModerationAction> matches(){
         return configActions.stream().filter(a -> a.type.toLowerCase(Locale.ROOT)
             .contains(query.toLowerCase(Locale.ROOT))).toList();
@@ -177,13 +274,15 @@ public class ModerationScreen extends Screen {
             var row=button(x+6,y+63+22*(i-offset),rw,21,Component.literal(font.plainSubstrByWidth(action.type,rw-26)),
                 action.getColor(),()->{
                     if(currentAction!=action) values.clear();
+                    toolTab=-1;
                     currentAction=action;
                     showingConfirmation=history=false;
                     scroll=0;
                     init();
                 });
-            row.asRow();
-            row.setSelected(action==currentAction);
+            row.asRow(QuickWheel.icon(action.type));
+            row.setTooltip(Tooltip.create(Component.literal(action.type+"  ·  "+action.description)));
+            row.setSelected(action==currentAction && toolTab<0 && !history);
             rows.add(row);
         }
     }
@@ -191,6 +290,7 @@ public class ModerationScreen extends Screen {
     @Override public boolean mouseScrolled(double mx,double my,double dx,double dy){
         int dir=-(int)Math.signum(dy);
         if(mx<split){offset+=dir;rebuildRows();}
+        else if(toolTab>=0){toolPage+=dir;init();}
         else if(history) scroll=Math.clamp(scroll+dir,0,Math.max(0,historyLines.size()-(h-86)/12));
         else {scroll=Math.clamp(scroll+dir*18,0,Math.max(0,contentHeight-(h-112)));init();}
         return true;
@@ -206,35 +306,48 @@ public class ModerationScreen extends Screen {
         if(rows.isEmpty()) Ui.text(g,label("no_actions"),x+10,y+69,split-x-16,Ui.MUTED);
         g.fill(split,y+33,split+1,y+h-1,Ui.OUTLINE);
         Ui.head(g,PlayerLookup.skin(playerName),x+8,y+6,21);
-        g.text(font,playerName,x+36,y+6,Ui.TEXT,false);
+        Ui.text(g,Component.literal(playerName),x+36,y+6,w-(remote==null?176:221)-(w>=(remote==null?340:385)?59:0),Ui.TEXT);
         int ping=PlayerLookup.ping(playerName);
         String status=Component.translatable("smthsmoderation.players."+(ping<0?"offline":"online")).getString();
         g.text(font,status+(ping<0?"":" · "+ping+" ms"),x+36,y+18,ping<0?Ui.MUTED:0xFF69DAA0,false);
         int left=split+8, area=x+w-left-8;
-        if(currentAction!=null){
+        if(toolTab>=0){
+            if(toolRows.isEmpty()) Ui.text(g,tools.tabs().get(toolTab).empty(),left+5,y+79,area-10,Ui.MUTED);
+        } else if(currentAction!=null){
             Ui.text(g,history?label("history.title",playerName):Component.literal(currentAction.description),left,y+39,history || contentHeight>h-112 ? area-44 : area,Ui.MUTED);
             if(history){
                 for(int i=scroll;i<Math.min(historyLines.size(),scroll+(h-86)/12);i++)
                     Ui.text(g,Component.literal(historyLines.get(i)),left,y+54+12*(i-scroll),area-9,Ui.TEXT);
             }else{
+                for(var v:currentAction.variables){
+                    var field=varFields.get(v.name);
+                    if(field!=null && children().contains(field))
+                        Ui.text(g,Component.literal(v.name+(v.isRequired?" *":"")),left,field.getY()+1,
+                            field.getX()-left-9,v.isRequired && field.getValue().isBlank()?0xFFFFC690:Ui.MUTED);
+                }
                 String cmd=CommandTemplate.fill(currentAction.commandTemplate,playerName,currentVariableValues());
+                if(showingConfirmation)cmd="!  "+cmd;
                 int available=area-8;
                 String first=font.plainSubstrByWidth(cmd,available);
                 if(first.length()<cmd.length()){
                     int space=first.lastIndexOf(" ");
                     if(space>0) first=first.substring(0,space);
                     String second=cmd.substring(first.length()).stripLeading();
-                    Ui.box(g,left,y+h-57,area,28,0xFF101116,Ui.OUTLINE);
+                    Ui.box(g,left,y+h-57,area,28,0xFF101116,showingConfirmation?Ui.RED:Ui.OUTLINE);
                     g.text(font,first,left+4,y+h-53,Ui.TEXT,false);
                     if(font.width(second)>available) second=font.plainSubstrByWidth(second,available-10)+"...";
                     g.text(font,second,left+4,y+h-42,Ui.TEXT,false);
                 }else{
-                    Ui.box(g,left,y+h-46,area,17,0xFF101116,Ui.OUTLINE);
+                    Ui.box(g,left,y+h-46,area,17,0xFF101116,showingConfirmation?Ui.RED:Ui.OUTLINE);
                     g.text(font,cmd,left+4,y+h-42,Ui.TEXT,false);
                 }
             }
         }
         super.extractRenderState(g,mx,my,delta);
+        if(System.currentTimeMillis()<focusErrorUntil){
+            Ui.box(g,x+4,y+34,w-8,19,Ui.BACKGROUND,Ui.OUTLINE);
+            Ui.text(g,Component.translatable("smthsmoderation.focus.aim"),x+10,y+40,w-20,Ui.RED);
+        }
     }
     @Override public boolean isPauseScreen(){return false;}
     @Override public void onClose(){instance=null;super.onClose();}
@@ -253,13 +366,16 @@ public class ModerationScreen extends Screen {
     }
 
     private void executeCurrentAction() {
-        if (currentAction == null) return;
-        var connection = Minecraft.getInstance().getConnection();
-        if (connection == null) return;
+        execute(playerName,currentAction,currentVariableValues());
+    }
 
-        Map<String, String> values = currentVariableValues();
+    static void execute(String playerName,ModerationAction currentAction,Map<String,String> values) {
+        var connection=Minecraft.getInstance().getConnection();
+        if(currentAction==null || connection==null)return;
         String command = CommandTemplate.fill(currentAction.commandTemplate, playerName, values);
         connection.sendCommand(CommandTemplate.stripLeadingSlash(command));
+
+        com.smthsmoderation.action.Undo.SESSION.record(playerName,currentAction.type,currentAction.undoCommand,System.currentTimeMillis());
 
         if (ActionsManager.config.enableLocalLogging) {
             try {

@@ -23,7 +23,7 @@ public class AlertToasts {
     private static final int MAX = 3;
     private static final long SHOW_MS = 6000, SLIDE_MS = 220;
 
-    private record Card(String name, Identifier skin, Alert alert, Component body, long from) {
+    private record Card(String name, Identifier skin, Alert alert, Component body, int tier, long db, long from) {
         double slide(long now) {
             double in = Math.min(1, (now - from) / (double) SLIDE_MS);
             double out = Math.min(1, (from + SHOW_MS - now) / (double) SLIDE_MS);
@@ -35,9 +35,21 @@ public class AlertToasts {
     private static final List<Card> cards = new ArrayList<>();
     public static KeyMapping key;
 
-    static void add(String name, Alert alert, double level) {
-        cards.removeIf(c -> c.name.equals(name) && c.alert == alert);
-        cards.addFirst(new Card(name, PlayerLookup.skin(name), alert, VoiceMonitor.describe(alert, level), System.currentTimeMillis()));
+    static void add(String name, Alert alert, double level,int tier,boolean upgrade) {
+        long now=System.currentTimeMillis();
+        Component body=alert==Alert.LOUD?Component.translatable("smthsmoderation.alert.loud")
+            :VoiceMonitor.describe(alert,level,tier);
+        for(int i=0;i<cards.size();i++){
+            Card old=cards.get(i);
+            if(!old.name.equals(name) || old.alert!=alert) continue;
+            if(upgrade && now-old.from<SHOW_MS){
+                cards.set(i,new Card(name,old.skin,alert,body,tier,Math.round(level),Math.max(old.from,now-SLIDE_MS)));
+                return;
+            }
+            cards.remove(i);
+            break;
+        }
+        cards.addFirst(new Card(name, PlayerLookup.skin(name), alert,body,tier,Math.round(level),now));
         while (cards.size() > MAX) cards.removeLast();
     }
 
@@ -52,17 +64,33 @@ public class AlertToasts {
 
     private static void open(Card card) {
         cards.remove(card);
-        Minecraft.getInstance().gui.setScreen(new ModerationScreen(card.name, null));
+        Minecraft.getInstance().gui.setScreen(new ModerationScreen(card.name,null));
     }
 
+    private static final int STACK=(HEIGHT+GAP)*MAX-GAP;
+    private record Position(int x,int y,float scale){}
+    private static Position position(int width,int height){
+        var slot=com.smthsmoderation.config.ActionsManager.config.hud.alerts;
+        float scale=slot.scale(width,height,WIDTH,STACK);
+        return new Position(slot.left(width,WIDTH,scale,width-Math.round(WIDTH*scale)-MARGIN),
+            slot.top(height,STACK,scale,TOP),scale);
+    }
     public static boolean click(double x, double y) {
         if (Minecraft.getInstance().gui.hud.isHidden()) return false;
         cards.removeIf(c -> System.currentTimeMillis()-c.from >= SHOW_MS);
-        int left = Minecraft.getInstance().getWindow().getGuiScaledWidth() - WIDTH - MARGIN;
-        int index = (int) Math.floor((y - TOP) / (HEIGHT + GAP));
-        if (x < left || x >= left + WIDTH || index < 0 || index >= cards.size() || (y - TOP) % (HEIGHT + GAP) >= HEIGHT) return false;
+        var window=Minecraft.getInstance().getWindow();
+        var pos=position(window.getGuiScaledWidth(),window.getGuiScaledHeight());
+        double localY=(y-pos.y)/pos.scale;
+        int index=(int)Math.floor(localY/(HEIGHT+GAP));
+        if(index<0 || index>=cards.size() || localY%(HEIGHT+GAP)>=HEIGHT)return false;
+        double localX=(x-pos.x)/pos.scale-slideOffset(cards.get(index),System.currentTimeMillis());
+        if(localX<0 || localX>=WIDTH)return false;
         open(cards.get(index));
         return true;
+    }
+
+    private static int slideOffset(Card card,long now){
+        return (int)Math.round(16*(1-card.slide(now)));
     }
 
     public static void render(GuiGraphicsExtractor ctx, DeltaTracker counter) {
@@ -71,16 +99,23 @@ public class AlertToasts {
         cards.removeIf(c -> now > c.from + SHOW_MS);
         if (client.gui.hud.isHidden()) return;
 
-        int y = TOP;
+        if(cards.isEmpty()) return;
+        var pos=position(ctx.guiWidth(),ctx.guiHeight());
+        ctx.pose().pushMatrix();
+        ctx.pose().translate(pos.x,pos.y).scale(pos.scale,pos.scale);
+        int y = 0;
         for (Card card : cards) {
-            int x = ctx.guiWidth() - (int) ((WIDTH + MARGIN) * card.slide(now));
-            int color = card.alert == Alert.LOUD ? Ui.RED : Ui.PURPLE;
+            int x = slideOffset(card,now);
+            int color = AlertWindow.color(card.tier);
             Ui.box(ctx, x, y, WIDTH, HEIGHT, Ui.BACKGROUND, Ui.OUTLINE);
             Ui.head(ctx, card.skin, x + 7, y + 7, 24);
 
             int right = x + WIDTH - 7;
-            Ui.alertIcon(ctx, card.alert, right - 9, y + 7, color);
-            Ui.text(ctx, Component.literal(card.name), x + 38, y + 9, WIDTH - 62, Ui.TEXT);
+            if(card.tier>0){
+                String lvl="LVL "+card.tier;
+                ctx.text(client.font,lvl,right-client.font.width(lvl),y+9,color,false);
+            } else Ui.alertIcon(ctx,card.alert,right-9,y+7,color);
+            Ui.text(ctx, Component.literal(card.name), x + 38, y + 9, WIDTH - 84, Ui.TEXT);
 
             int bodyWidth = WIDTH - 45;
             if (key != null && !key.isUnbound() && card == cards.getFirst()) {
@@ -90,6 +125,12 @@ public class AlertToasts {
                 ctx.text(client.font, hint, right - w + 4, y + 22, Ui.MUTED, false);
                 bodyWidth -= w + 4;
             }
+            if(card.tier>0){
+                String db=card.db+" dB";
+                bodyWidth-=client.font.width(db);
+                ctx.text(client.font,db,x+38+bodyWidth,y+22,Ui.MUTED,false);
+                bodyWidth-=6;
+            }
             Ui.text(ctx, card.body, x + 38, y + 22, bodyWidth, color);
 
             // Time left.
@@ -98,5 +139,6 @@ public class AlertToasts {
             ctx.fill(x + 2, y + HEIGHT - 2, x + 2 + left, y + HEIGHT - 1, color);
             y += HEIGHT + GAP;
         }
+        ctx.pose().popMatrix();
     }
 }

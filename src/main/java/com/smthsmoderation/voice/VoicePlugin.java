@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft;
 
 import java.util.UUID;
 
-/** Loaded by Simple Voice Chat only, so the mod works without it. Never changes the audio. */
+/** Loaded by Simple Voice Chat only, so the mod works without it. Filters playback only after analysis. */
 public class VoicePlugin implements VoicechatPlugin {
 
     @Override
@@ -17,12 +17,19 @@ public class VoicePlugin implements VoicechatPlugin {
 
     @Override
     public void registerEvents(EventRegistration registration) {
-        registration.registerEvent(ClientReceiveSoundEvent.EntitySound.class, e -> push(e.getEntityId(), e.getRawAudio()));
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatConnectionEvent.class, e -> PlayerFocus.connected(e.isConnected()));
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientSoundEvent.class,
+            e -> VoiceMonitor.microphone(e.getRawAudio()));
+        registration.registerEvent(ClientReceiveSoundEvent.EntitySound.class, e -> receive(e.getEntityId(), e));
         // Group members arrive as static sound with their own id; other static sounds match no player.
-        registration.registerEvent(ClientReceiveSoundEvent.StaticSound.class, e -> push(e.getId(), e.getRawAudio()));
+        registration.registerEvent(ClientReceiveSoundEvent.StaticSound.class, e -> receive(e.getId(), e));
     }
 
-    private static void push(UUID speaker, short[] pcm) {
-        if (!speaker.equals(Minecraft.getInstance().getUser().getProfileId())) VoiceMonitor.push(speaker, pcm);
+    private static void receive(UUID speaker, ClientReceiveSoundEvent event) {
+        if (speaker==null || speaker.equals(Minecraft.getInstance().getUser().getProfileId())) return;
+        short[] audio=event.getRawAudio();
+        VoiceMonitor.push(speaker,audio);
+        short[] output=PlayerFocus.filter(speaker,audio);
+        if(output!=audio)event.setRawAudio(output);
     }
 }

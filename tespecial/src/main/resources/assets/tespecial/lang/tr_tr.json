@@ -1,0 +1,20 @@
+{
+  "tespecial.reports": "Raporlar",
+  "tespecial.tickets": "Destek",
+  "tespecial.player": "Oyuncu",
+  "tespecial.empty": "Kayıt yok",
+  "tespecial.return": "‹ Geri",
+  "tespecial.chat": "Sunucudaki sohbet geçmişi",
+  "tespecial.muted": "Susturma aktif",
+  "tespecial.clear": "Aktif susturma yok",
+  "tespecial.loading": "TeSMP’ye bağlanılıyor…",
+  "tespecial.unavailable": "TeSMP yetkili bağlantısı gerekli",
+  "tespecial.conflict": "Yetkili kanalı kullanımda",
+  "tespecial.offline": "Yanıt yok. Sekmeye tekrar bas.",
+  "tespecial.denied": "Bu işlem için yetkin yok",
+  "tespecial.expired": "Oturum bitti. Sekmeye tekrar bas.",
+  "tespecial.timeout": "Yetkili kanalından yanıt gelmedi",
+  "tespecial.wait": "Biraz bekleyip tekrar dene",
+  "tespecial.missing": "Oyuncu bulunamadı",
+  "tespecial.more": "Eski kayıtları getir"
+}

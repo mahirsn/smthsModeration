@@ -32,6 +32,8 @@ public class ActionButton extends AbstractWidget {
         return this;
     }
 
+    private Glyph rowIcon;
+    void asRow(Glyph symbol) { row=true;rowIcon=symbol; }
     void asRow() { row=true; }
 
     public ActionButton(Font font, int x, int y, int width, int height, Component label,
@@ -40,6 +42,7 @@ public class ActionButton extends AbstractWidget {
         this.font = font;
         this.baseColor = baseColor;
         this.onPress = onPress;
+        if(font.width(label)>width-8)setTooltip(net.minecraft.client.gui.components.Tooltip.create(label));
     }
 
     public void setSelected(boolean selected) {
@@ -74,7 +77,8 @@ public class ActionButton extends AbstractWidget {
             if(selected || hot) graphics.fill(x,y,x+width,y+height,selected?0xFF253B57:0xFF282D36);
             if(selected) graphics.fill(x,y,x+2,y+height,0xFF79B9FF);
             int mid=y+height/2;
-            graphics.fill(x+9,mid-2,x+14,mid+3,baseColor | 0xFF000000);
+            if(rowIcon==null)graphics.fill(x+9,mid-2,x+14,mid+3,baseColor | 0xFF000000);
+            else rowIcon.draw(graphics,x+7,mid-5,selected?0xFFACD5FF:GuiUtil.lighten(baseColor,0.42));
             Ui.text(graphics,getMessage(),x+21,y+(height-font.lineHeight)/2,width-24,selected?0xFFD5E9FF:hot?0xFFFFFFFF:0xFFB9C1CE);
             return;
         }

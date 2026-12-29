@@ -70,3 +70,23 @@ publishing {
     }
     repositories {}
 }
+
+// Optional companion mod. Its classes and metadata stay out of the base jar.
+sourceSets {
+    tespecial {
+        java.srcDir 'tespecial/src/main/java'
+        resources.srcDir 'tespecial/src/main/resources'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+tasks.register('tespecialJar', Jar) {
+    archiveBaseName = 'tespecial'
+    from sourceSets.tespecial.output
+}
+tasks.named('assemble') { dependsOn 'tespecialJar' }
+sourceSets.test {
+    java.srcDir 'tespecial/src/test/java'
+    compileClasspath += sourceSets.tespecial.output
+    runtimeClasspath += sourceSets.tespecial.output
+}

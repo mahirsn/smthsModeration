@@ -23,9 +23,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(ChatScreen.class)
 public class ChatScreenMixin {
+    @Inject(method="extractRenderState",at=@At("TAIL"))
+    private void drawQuickWheel(net.minecraft.client.gui.GuiGraphicsExtractor g,int x,int y,float dt,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.smthsmoderation.gui.QuickWheel.chatDraw(g,x,y);
+    }
+
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void clickAlert(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
-        if (event.button() == 0 && com.smthsmoderation.voice.AlertToasts.click(event.x(),event.y())) cir.setReturnValue(true);
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && com.smthsmoderation.voice.AlertToasts.click(event.x(),event.y())) cir.setReturnValue(true);
     }
 
     @Inject(method = "handleComponentClicked", at = @At("HEAD"), cancellable = true)
@@ -35,7 +41,7 @@ public class ChatScreenMixin {
 
         String name = extractPlayerName(style);
         if (name != null) {
-            Minecraft.getInstance().gui.setScreen(new ModerationScreen(name, null));
+            Minecraft.getInstance().gui.setScreen(new ModerationScreen(name,null));
             cir.setReturnValue(true);
         }
     }
@@ -53,6 +59,10 @@ public class ChatScreenMixin {
     }
 
     private String extractPlayerName(Style style) {
+        if (style.getHoverEvent() instanceof HoverEvent.ShowEntity hover) {
+            String profile = com.smthsmoderation.util.PlayerLookup.nameOf(hover.entity().uuid);
+            if (isValidPlayerName(profile)) return profile;
+        }
         if (style.getHoverEvent() instanceof HoverEvent.ShowText showText) {
             String text = showText.value().getString().trim();
             if (isValidPlayerName(text)) return text;
@@ -76,6 +86,6 @@ public class ChatScreenMixin {
     }
 
     private boolean isValidPlayerName(String name) {
-        return name != null && name.length() >= 3 && name.length() <= 16 && name.matches("[a-zA-Z0-9_]+");
+        return com.smthsmoderation.util.PlayerNames.valid(name);
     }
 }

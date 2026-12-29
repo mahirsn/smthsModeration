@@ -1,5 +1,6 @@
 package com.smthsmoderation.voice;
 
+import com.smthsmoderation.config.ModConfig;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -36,7 +37,14 @@ public class VoiceAnalyzer {
     private double level = SILENCE_DB;
     private boolean loud;
     private long loudUntil;
-    private double loudMs;
+    private final double[] accumulated = new double[5];
+    private int tier;
+    private long holdUntil;
+    private double frameDb;
+    public synchronized double frameDb() { return frameDb; }
+    public synchronized int tier(long now) {
+        return isTalking(now) && now <= holdUntil ? tier : 0;
+    }
     private long lastFrameAt;
     private long lastAudibleAt = Long.MIN_VALUE;
     private static final int RELEASE_MS = 260;
@@ -59,6 +67,14 @@ public class VoiceAnalyzer {
     private final ArrayDeque<Clip> clips = new ArrayDeque<>();
 
     public synchronized Set<Alert> push(short[] pcm, long nowMs, double loudDb, double loudSeconds) {
+        return analyze(pcm,nowMs,loudDb,loudSeconds,null);
+    }
+
+    public synchronized Set<Alert> push(short[] pcm, long nowMs, ModConfig.Voice cfg) {
+        return analyze(pcm,nowMs,cfg.loudDb,cfg.loudSeconds,cfg);
+    }
+
+    private Set<Alert> analyze(short[] pcm,long nowMs,double loudDb,double loudSeconds,ModConfig.Voice cfg) {
         EnumSet<Alert> alerts = EnumSet.noneOf(Alert.class);
         if (pcm == null || pcm.length == 0) {
             endTransmission(alerts);
@@ -72,8 +88,8 @@ public class VoiceAnalyzer {
         }
         lastFrameAt = nowMs;
 
-        double db = decibels(pcm);
-        if (db >= Math.min(PAUSE_DB,loudDb)) lastAudibleAt = nowMs;
+        double db = frameDb = decibels(pcm);
+        if (db >= Math.min(PAUSE_DB,cfg==null?loudDb:Math.min(loudDb,cfg.level1Db))) lastAudibleAt = nowMs;
 
         // Rises quickly, falls slowly: short syllable gaps no longer make the colour jump around.
         double target = Math.max(db, -50);
@@ -86,11 +102,21 @@ public class VoiceAnalyzer {
             loud = false;
         }
 
-        // Leaky counter: a single pop or door slam never fills it, sustained shouting does.
-        loudMs = db >= loudDb ? loudMs + pcm.length / 48.0 : Math.max(0, loudMs - pcm.length / 80.0);
-        if (loudMs >= loudSeconds * 1000) {
-            loudMs = 0;
-            alerts.add(Alert.LOUD);
+        // A single RMS measurement feeds all tiers. Short dips decay the evidence.
+        int reached=0;
+        double ms=pcm.length/48.0;
+        for(int i=cfg==null?2:1; i<=(cfg==null?2:4); i++){
+            double threshold=cfg==null?loudDb:cfg.threshold(i);
+            double required=1000*(cfg==null?loudSeconds:cfg.duration(i));
+            accumulated[i]=db>=threshold ? Math.min(required,accumulated[i]+ms)
+                : Math.max(0,accumulated[i]-ms*0.6);
+            if(accumulated[i]>=required) reached=i;
+        }
+        if(nowMs>holdUntil && reached==0) tier=0;
+        if(reached>tier) alerts.add(Alert.LOUD);
+        if(reached>0 && (reached>=tier || nowMs>holdUntil)){
+            tier=reached;
+            holdUntil=nowMs+LOUD_HOLD_MS;
         }
 
         trackMusic(db, alerts);
@@ -117,7 +143,9 @@ public class VoiceAnalyzer {
 
     private void endTransmission(Set<Alert> alerts) {
         lastAudibleAt = Long.MIN_VALUE;
-        loudMs = 0;
+        Arrays.fill(accumulated,0);
+        tier=0;
+        holdUntil=0;
         finishClip(alerts);
         musicCount = 0;
         level = SILENCE_DB;

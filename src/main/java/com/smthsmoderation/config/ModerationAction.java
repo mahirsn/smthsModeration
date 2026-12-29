@@ -10,6 +10,11 @@ public class ModerationAction {
 
     public String type = "warn";
     public String commandTemplate = "/warn %player% %reason%";
+    public String undoCommand = "";
+    public boolean wheel = false;
+    public int wheelSlot = -1;
+    public String quickDuration = "";
+    public String wheelDurations = "";
     public int buttonColor = 0xFF8B0000;
     public String description = "";
     public boolean requiresReason = false;

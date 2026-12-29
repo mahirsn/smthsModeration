@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "tespecial",
+  "name": "TESpecial for smthsModeration",
+  "version": "1.10.4-26.3",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.smths.tespecial.TESpecial"],
+    "smthsmoderation:tools": ["com.smths.tespecial.TESpecial"]
+  },
+  "depends": {
+    "smthsmoderation": ">=1.10.4-26.3",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

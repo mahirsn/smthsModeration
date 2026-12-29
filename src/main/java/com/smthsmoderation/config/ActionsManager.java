@@ -82,7 +82,7 @@ public final class ActionsManager {
         }
     }
 
-    private static List<ModerationAction> createDefaults() {
+    static List<ModerationAction> createDefaults() {
         List<ModerationAction> list = new ArrayList<>();
 
         ModerationAction ban = new ModerationAction("ban", "/ban %player% %duration% %reason%", 0xFFFF5555,
@@ -92,7 +92,6 @@ public final class ActionsManager {
         ban.multiplierKeyword = "yasakladı";
         ban.variables.add(new CommandVariable("reason", "hile, uygunsuz icerik, kural ihlali", false));
         ban.variables.add(new CommandVariable("duration", "1d, 7d, 30d", false));
-        list.add(ban);
 
         ModerationAction ipban = new ModerationAction("ipban", "/ipban %player% %duration% %reason%", 0xFFFF5555,
                 "Oyuncunun IP adresini yasaklar.");
@@ -101,7 +100,6 @@ public final class ActionsManager {
         ipban.multiplierKeyword = "yasakladı";
         ipban.variables.add(new CommandVariable("reason", "hile, proxy/vpn, kural ihlali", false));
         ipban.variables.add(new CommandVariable("duration", "1h, 3h, 6h, 1d, 7d, 30d", false));
-        list.add(ipban);
 
         ModerationAction mute = new ModerationAction("mute", "/mute %player% %duration% %reason%", 0xFF555555,
                 "Oyuncunun sohbet erişimini kapatır.");
@@ -109,18 +107,27 @@ public final class ActionsManager {
         mute.multiplierKeyword = "susturdu";
         mute.variables.add(new CommandVariable("reason", "spam, küfür, argo, hakaret", false));
         mute.variables.add(new CommandVariable("duration", "30m, 1h, 6h, 1d, 7d, 30d", false));
+        ModerationAction warn = new ModerationAction("warn", "/warn %player% %reason%", 0xFFFFBF69,
+                "Oyuncuya uyarı verir.");
+        warn.variables.add(new CommandVariable("reason", "spam, flood, argo, hakaret, kural ihlali", true));
+        warn.wheel = mute.wheel = ban.wheel = ipban.wheel = true;
+        mute.quickDuration = "15m";
+        ban.quickDuration = ipban.quickDuration = "1d";
+        list.add(warn);
         list.add(mute);
+        list.add(ban);
+        list.add(ipban);
 
         ModerationAction voiceMute = new ModerationAction("voice mute",
                 "/lp user %player% permission settemp voicechat.speak false %duration%", 0xFF555555,
                 "Oyuncunun sesli sohbet yetkisini süreli olarak alır.");
         voiceMute.variables.add(new CommandVariable("duration", "1h, 3h, 6h, 1d, 7d, 30d", false));
-        list.add(voiceMute);
 
         list.add(new ModerationAction("tp", "/tp %player%", 0xFF555555, "Hedef oyuncunun yanına ışınlanır."));
         list.add(new ModerationAction("tphere", "/tphere %player%", 0xFF555555, "Hedef oyuncuyu yanına çeker."));
         list.add(new ModerationAction("invsee", "/invsee %player%", 0xFF555555, "Oyuncunun envanterini açar."));
         list.add(new ModerationAction("axir view", "/axir view %player%", 0xFF555555, "Oyuncunun ceza geçmişini görüntüler."));
+        list.add(voiceMute);
 
         return list;
     }

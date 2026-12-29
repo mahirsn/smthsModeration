@@ -4,6 +4,9 @@
     "compatibilityLevel": "JAVA_25",
     "client": [
         "EntityRendererMixin",
-        "ChatScreenMixin"
+        "ChatScreenMixin",
+        "WheelKeyboardMixin",
+        "GroupVoiceMixin",
+        "WheelMouseMixin"
     ]
 }

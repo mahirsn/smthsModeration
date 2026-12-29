@@ -12,7 +12,7 @@ public class PlayerLookup {
     private static final Identifier FALLBACK_SKIN = Identifier.withDefaultNamespace("textures/entity/player/wide/steve.png");
 
     public static boolean isValidName(String name) {
-        return name != null && name.matches("[a-zA-Z0-9_]{3,16}");
+        return PlayerNames.valid(name);
     }
 
     /** The exact name of an online player, or null. */

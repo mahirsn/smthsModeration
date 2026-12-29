@@ -1,0 +1,20 @@
+{
+  "tespecial.reports": "Reports",
+  "tespecial.tickets": "Support",
+  "tespecial.player": "Player",
+  "tespecial.empty": "No records",
+  "tespecial.return": "‹ Back",
+  "tespecial.chat": "Server chat history",
+  "tespecial.muted": "Currently muted",
+  "tespecial.clear": "No active mute",
+  "tespecial.loading": "Connecting to TeSMP…",
+  "tespecial.unavailable": "Join TeSMP with staff access",
+  "tespecial.conflict": "Staff channel in use",
+  "tespecial.offline": "No response. Select the tab to retry.",
+  "tespecial.denied": "Access denied",
+  "tespecial.expired": "Session expired. Select the tab again.",
+  "tespecial.timeout": "No staff response",
+  "tespecial.wait": "Try again later",
+  "tespecial.missing": "Player not found",
+  "tespecial.more": "Load older records"
+}

@@ -2,6 +2,7 @@ package com.smthsmoderation.gui;
 
 import com.google.gson.Gson;
 import com.smthsmoderation.action.TimeUtils;
+import com.smthsmoderation.action.WheelOptions;
 import com.smthsmoderation.config.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -14,8 +15,8 @@ import java.util.function.*;
 public class SettingsPanel extends Screen {
     private enum Page {
         ACTIONS("config.tab.actions"), GENERAL("config.tab.general"), VOICE("config.tab.voice"),
-        ALERTS("voice.alerts"), LOGS("config.tab.logs"), DETAILS("editor.details"),
-        VARIABLES("editor.variables"), MULTIPLIER("editor.multiplier");
+        LEVELS("voice.levels"), ALERTS("voice.alerts"), LOGS("config.tab.logs"), WHEEL("wheel.title"), DETAILS("editor.details"),
+        QUICK("wheel.quick"), VARIABLES("editor.variables"), MULTIPLIER("editor.multiplier");
         final String key;
         Page(String key){this.key=key;}
     }
@@ -28,6 +29,7 @@ public class SettingsPanel extends Screen {
     private final List<Consumer<GuiGraphicsExtractor>> decorations=new ArrayList<>();
     private Page page=Page.ACTIONS;
     private int x,y,w,h,left,area,offset,index,variable;
+    private int wheelPage, picking=-1;
     private ModerationAction draft;
     private String color,problem="";
     private boolean dirty,editingChanged,deleting,discarding,replaceUrl;
@@ -48,6 +50,7 @@ public class SettingsPanel extends Screen {
         if(saveButton!=null) saveButton.active=true;
     }
     private void show(Page next){
+        picking=-1;
         page=next;
         offset=0;
         problem="";
@@ -62,6 +65,7 @@ public class SettingsPanel extends Screen {
         }else Minecraft.getInstance().gui.setScreen(parent);
     }
     @Override public void onClose(){
+        if(picking>=0){show(Page.WHEEL);return;}
         if(discarding || deleting){discarding=deleting=false;init();}
         else if(changed()){discarding=true;init();}
         else leave();
@@ -85,6 +89,12 @@ public class SettingsPanel extends Screen {
         if(draft!=null){
             if(draft.type.isBlank() || draft.commandTemplate.isBlank() || !color.matches("#?[0-9a-fA-F]{6}")){
                 fail(Page.DETAILS,"editor.invalid");return;
+            }
+            if(!draft.quickDuration.isBlank() && !com.smthsmoderation.action.WheelOptions.validTime(draft.quickDuration)){
+                fail(Page.QUICK,"wheel.badtime");return;
+            }
+            if(!draft.undoCommand.isBlank() && !com.smthsmoderation.action.Undo.valid(draft.undoCommand)){
+                fail(Page.DETAILS,"wheel.invalid");return;
             }
             Set<String> names=new HashSet<>();
             for(int i=0;i<draft.variables.size();i++){
@@ -158,6 +168,74 @@ public class SettingsPanel extends Screen {
             addRenderableWidget(input);
         });
     }
+    private void place(ModerationAction action){
+        WheelOptions.assign(actions,picking,action);
+        mark();
+        wheelPage=Math.min(wheelPage,WheelOptions.layout(actions).size()/4-1);
+        show(Page.WHEEL);
+    }
+
+    private void wheelRows(){
+        var slots=WheelOptions.layout(actions);
+        int pages=slots.size()/4;
+        if(picking>=0){
+            var selected=picking<slots.size()?slots.get(picking):null;
+            rows.add(by->button(left,by,area,20,tr("wheel.back"),GuiUtil.SURFACE,()->show(Page.WHEEL)));
+            if(selected!=null)rows.add(by->button(left,by,area,20,
+                tr("wheel.unpin").copy().append("  ·  "+selected.type),DANGER,()->place(null)));
+            for(var a:actions){
+                if(!a.isVisible)continue;
+                boolean pinned=slots.contains(a);
+                String suffix=!pinned?"":a==selected?"  ✓":"  ·  "+tr(selected==null?"wheel.move":"wheel.swap").getString();
+                rows.add(by->{
+                    var choice=button(left,by,area,20,Component.literal(a.type+suffix),0xFF86BFFF,()->place(a));
+                    choice.asRow(QuickWheel.icon(a.type));
+                    choice.setSelected(a==selected);
+                    choice.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(a.commandTemplate)));
+                });
+            }
+            return;
+        }
+        boolean canAdd=actions.stream().anyMatch(a->a.isVisible && !a.wheel);
+        wheelPage=Math.min(wheelPage,canAdd?pages:pages-1);
+        rows.add(by->{
+            var prev=button(left,by,28,20,Component.literal("<"),GuiUtil.SURFACE,()->{wheelPage--;init();});
+            prev.active=wheelPage>0;
+            boolean add=wheelPage==pages-1;
+            var next=button(left+area-28,by,28,20,Component.literal(add?"+":">"),GuiUtil.SURFACE,()->{wheelPage++;init();});
+            next.active=wheelPage<pages-1 || (add && canAdd);
+            String title=tr("wheel.layout").getString()+"   "+(wheelPage+1)+" / "+Math.max(pages,wheelPage+1);
+            decorations.add(g->g.text(font,title,left+(area-font.width(title))/2,by+6,Ui.TEXT,false));
+        });
+        for(int n=0;n<4;n++){
+            int row=n;
+            rows.add(by->{
+                int mid=left+area/2;
+                if(row==0 || row==3){
+                    String label=tr(row==0?"wheel.add":"wheel.panel").getString();
+                    decorations.add(g->g.text(font,label,mid-font.width(label)/2,by+6,row==0?0xFF8CE4BE:0xFF9FC8FF,false));
+                    return;
+                }
+                for(int side=0;side<2;side++){
+                    int slot=wheelPage*4+(side==0?4-row:row-1);
+                    var item=slot<slots.size()?slots.get(slot):null;
+                    int size=(area-24)/2;
+                    int bx=side==0?left:left+area-size;
+                    String text=item==null?"+ "+tr("wheel.pin").getString():item.type+(WheelOptions.quick(item)?"  ·  "+item.quickDuration:"");
+                    var b=button(bx,by,size,20,Component.literal(text),item==null?GuiUtil.SURFACE:PRIMARY,()->{
+                        picking=slot;offset=0;init();
+                    });
+                    if(item!=null)b.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(item.commandTemplate)));
+                }
+                if(row==1)decorations.add(g->Glyph.RING.draw(g,mid-4,by+17,0xFF86BFFF));
+            });
+        }
+        rows.add(by->caption(by,"wheel.hint",area));
+        toggle("wheel.world",config.holdWheelWorld,b->config.holdWheelWorld=b);
+        toggle("wheel.hover",config.holdWheelChat,b->config.holdWheelChat=b);
+        rows.add(by->caption(by,"wheel.hold",area));
+    }
+
     private void actionRows(){
         rows.add(by->button(left,by,area,20,tr("actions.add"),PRIMARY,()->edit(-1)));
         for(int n=0;n<actions.size();n++){
@@ -198,6 +276,8 @@ public class SettingsPanel extends Screen {
         switch(page){
             case ACTIONS -> actionRows();
             case GENERAL -> {
+                rows.add(by->button(left,by,area,20,tr("hud.edit"),PRIMARY,()->
+                    Minecraft.getInstance().gui.setScreen(new HudEditor(this,config.hud,layout->{config.hud=layout;mark();}))));
                 toggle("general.enabled",config.modEnabled,b->config.modEnabled=b);
                 toggle("general.entity_click",config.enableEntityClick,b->config.enableEntityClick=b);
                 toggle("general.chat_click",config.enableChatClick,b->config.enableChatClick=b);
@@ -206,14 +286,27 @@ public class SettingsPanel extends Screen {
             }
             case VOICE -> {
                 toggle("voice.enabled",voice.enabled,b->voice.enabled=b);
-                number("voice.loud_db",voice.loudDb,-60,0,1," dB",n->voice.loudDb=(int)n);
-                number("voice.loud_seconds",voice.loudSeconds,0.1,30,0.1," s",n->voice.loudSeconds=n);
                 toggle("voice.hud",voice.showHud,b->voice.showHud=b);
                 toggle("voice.glow",voice.glow,b->voice.glow=b);
+                toggle("voice.limit_glow",voice.limitGlow,b->voice.limitGlow=b);
+                if(voice.limitGlow) number("voice.glow_db",voice.glowDb,-60,0,1," dB",n->voice.glowDb=(int)n);
+                toggle("voice.focus",voice.focusAudio,b->voice.focusAudio=b);
+                if(voice.focusAudio) number("voice.focus_volume",voice.focusOtherVolume,0,100,5,"%",n->voice.focusOtherVolume=(int)n);
                 toggle("voice.music",voice.detectMusic,b->voice.detectMusic=b);
                 toggle("voice.repeats",voice.detectRepeats,b->voice.detectRepeats=b);
                 if(!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("voicechat"))
                     rows.add(by->caption(by,"voice.missing",area));
+            }
+            case LEVELS -> {
+                number("voice.minimum",voice.minAlertLevel,1,4,1,"",n->voice.minAlertLevel=(int)n);
+                number("voice.db1",voice.level1Db,-60,0,1," dB",n->voice.level1Db=(int)n);
+                number("voice.time1",voice.level1Seconds,0.1,30,0.1," s",n->voice.level1Seconds=n);
+                number("voice.db2",voice.loudDb,-60,0,1," dB",n->voice.loudDb=(int)n);
+                number("voice.time2",voice.loudSeconds,0.1,30,0.1," s",n->voice.loudSeconds=n);
+                number("voice.db3",voice.level3Db,-60,0,1," dB",n->voice.level3Db=(int)n);
+                number("voice.time3",voice.level3Seconds,0.1,30,0.1," s",n->voice.level3Seconds=n);
+                number("voice.db4",voice.level4Db,-60,0,1," dB",n->voice.level4Db=(int)n);
+                number("voice.time4",voice.level4Seconds,0.1,30,0.1," s",n->voice.level4Seconds=n);
             }
             case ALERTS -> {
                 toggle("voice.toast",voice.toast,b->voice.toast=b);
@@ -232,9 +325,20 @@ public class SettingsPanel extends Screen {
                 }).aligned());
                 number("logs.webhook_messages",config.webhookMessageCount,5,50,5,"",n->config.webhookMessageCount=(int)n);
             }
+            case WHEEL -> wheelRows();
+            case QUICK -> {
+                toggle("wheel.include",draft.wheel,b->{draft.wheel=b;if(!b)draft.wheelSlot=-1;});
+                if(draft.variables.stream().anyMatch(v->v.name.equals("duration"))){
+                    field("wheel.times",draft.wheelDurations,s->draft.wheelDurations=s);
+                    field("wheel.right",draft.quickDuration,s->draft.quickDuration=s.trim());
+                    rows.add(by->caption(by,"wheel.example",area));
+                }
+            }
             case DETAILS -> {
                 field("editor.name",draft.type,s->draft.type=s);
                 field("editor.command",draft.commandTemplate,s->draft.commandTemplate=s);
+                field("wheel.undo",draft.undoCommand,s->draft.undoCommand=s);
+                rows.add(by->caption(by,"wheel.undo_hint",area));
                 field("editor.description",draft.description,s->draft.description=s);
                 field("editor.color",color,s->color=s);
                 toggle("editor.visible",draft.isVisible,b->draft.isVisible=b);
@@ -274,7 +378,15 @@ public class SettingsPanel extends Screen {
         for(Page item:Page.values()){
             if((draft!=null)!=(item.ordinal()>=Page.DETAILS.ordinal()))continue;
             var b=button(x+6,nav,left-x-20,21,tr(item.key),0xFF76A9DE,()->show(item));
-            b.asRow(); b.setSelected(item==page); nav+=23;
+            b.asRow(switch(item){
+                case ACTIONS->Glyph.GRID;
+                case GENERAL,DETAILS->Glyph.SETTINGS;
+                case VOICE->Glyph.MUTE;
+                case LEVELS,MULTIPLIER->Glyph.LEVELS;
+                case ALERTS->Glyph.WARN;
+                case LOGS,VARIABLES->Glyph.LOG;
+                case WHEEL,QUICK->Glyph.RING;
+            }); b.setSelected(item==page); nav+=23;
         }
         buildRows();
         int count=Math.max(1,(h-70)/22);
@@ -308,6 +420,7 @@ public class SettingsPanel extends Screen {
         }else{
             g.fill(x+1,y+33,left-8,y+h-1,0xFF1B1D23);
             g.fill(left-9,y+33,left-8,y+h-1,Ui.OUTLINE);
+            g.fill(left,y+h-32,x+w-8,y+h-31,Ui.OUTLINE);
             decorations.forEach(draw->draw.accept(g));
             if(!problem.isEmpty() || changed())
                 Ui.text(g,tr(problem.isEmpty()?"config.unsaved":problem),x+10,y+h-20,w-174,problem.isEmpty()?Ui.MUTED:Ui.RED);
